@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Frostiv Rent Ledger Lite (free)</title>
+<style>
+:root{--ice:#e8f4fb;--frost:#bfe3f5;--sky:#4aa8d8;--deep:#0f4c75;--ink:#12303f;--mute:#5c7b8c;--line:#cfe5f1;--bg:#f6fbfe;--warn:#b4531d;--ok:#1c7a4b}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.45 -apple-system,Segoe UI,Inter,Roboto,sans-serif;color:var(--ink);background:linear-gradient(180deg,var(--ice),var(--bg) 280px) no-repeat,var(--bg)}
+header{display:flex;align-items:center;gap:12px;padding:16px 24px;flex-wrap:wrap}
+header h1{font-size:20px;margin:0;color:var(--deep)}
+.sp{flex:1}.note{font-size:12px;color:var(--mute)}
+nav{display:flex;gap:6px;padding:0 24px 12px;flex-wrap:wrap}
+nav button{background:#fff;color:var(--deep);border:1px solid var(--line)}
+nav button.on{background:var(--deep);color:#fff;border-color:var(--deep)}
+main{padding:0 24px 40px;max-width:1000px;margin:0 auto}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px;box-shadow:0 6px 18px rgba(15,76,117,.06)}
+.card h2{font-size:14px;letter-spacing:.04em;text-transform:uppercase;color:var(--mute);margin:0 0 10px}
+label{display:block;font-size:12px;color:var(--mute);margin:6px 0 2px}
+input,select,textarea{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:8px;font:inherit;color:var(--ink);background:#fff}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--frost);border-color:var(--sky)}
+button{font:inherit;border:1px solid var(--sky);background:var(--sky);color:#fff;border-radius:8px;padding:6px 12px;cursor:pointer}
+button.ghost{background:#fff;color:var(--deep);border-color:var(--line)}
+button:hover{filter:brightness(.96)}
+.grid{display:grid;gap:8px}.g2{grid-template-columns:repeat(2,1fr)}.g3{grid-template-columns:repeat(3,1fr)}.g4{grid-template-columns:repeat(4,1fr)}.g6{grid-template-columns:repeat(6,1fr)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:left}
+th{font-size:12px;color:var(--mute)}td.n,th.n{text-align:right}
+.bad{color:var(--warn)}.good{color:var(--ok)}
+.msg{padding:8px 12px;border-radius:8px;margin:8px 0;font-size:14px}.msg.err{background:#fdeee3;color:var(--warn)}.msg.okm{background:#e6f5ec;color:var(--ok)}
+.big{font-size:28px;font-weight:700;color:var(--deep)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+@media(max-width:760px){.g4,.g6{grid-template-columns:1fr 1fr}.g3{grid-template-columns:1fr 1fr}}
+@media(max-width:480px){.g2,.g3,.g4,.g6{grid-template-columns:1fr}}
+@media print{header,nav,.noprint{display:none!important}body{background:#fff}.card{box-shadow:none}}
+.banner{box-sizing:border-box;width:calc(100% - 48px);max-width:952px;margin:0 auto 14px;padding:10px 14px;border-radius:10px;background:#e6f4fb;border:1px solid #b9e0f2;font-size:14px}.banner a{font-weight:600;color:var(--deep)}
+</style>
+</head>
+<body>
+<header><h1>Frostiv Rent Ledger Lite</h1><span class="sp"></span><span class="note" id="saveNote"></span></header>
+<nav id="nav"></nav>
+<div class="banner"><b>Free version.</b> Up to 3 tenants and 25 expenses, saved on this device. The full version adds unlimited tenants and expenses, backup and restore, CSV export and a print-ready year report: <a href="https://buy.polar.sh/polar_cl_9dEaIz7aOlO4BHjdDPogE91lv14yekBpH1lIP1clH9s">get the full version</a></div>
+<main id="view"></main>
+<script>
+/* Frostiv Rent Ledger core. Pure functions, no dependencies. Dates are ISO strings (YYYY-MM-DD). */
+(function (root) {
+  'use strict';
+  var CATEGORIES = ['Mortgage interest', 'Property tax', 'Insurance', 'Repairs', 'Utilities', 'Management fees', 'Supplies', 'Advertising', 'Legal and professional', 'Other'];
+  var seq = 0;
+  function uid() { seq++; return 'r' + Date.now().toString(36) + seq + Math.random().toString(36).slice(2, 6); }
+  function num(v) { v = Number(v); return isFinite(v) ? v : 0; }
+  function r2(v) { return Math.round(v * 100) / 100; }
+
+  function parse(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+    return m ? { y: +m[1], m: +m[2], d: +m[3] } : null;
+  }
+  function pad(n) { return String(n).padStart(2, '0'); }
+  function iso(y, m, d) { return y + '-' + pad(m) + '-' + pad(d); }
+  function dayNum(s) { var p = parse(s); return p ? Math.floor(Date.UTC(p.y, p.m - 1, p.d) / 86400000) : null; }
+  function daysBetween(a, b) { var x = dayNum(a), y = dayNum(b); return x == null || y == null ? null : y - x; }
+
+  // Rent due dates for a lease up to and including `today`. Due day is clamped to 1..28 so every month has one.
+  function dueDates(lease, today) {
+    var st = parse(lease.start), td = parse(today);
+    if (!st || !td) return [];
+    var dd = Math.min(28, Math.max(1, Math.floor(num(lease.dueDay)) || 1));
+    var out = [], y = st.y, m = st.m, end = lease.end && parse(lease.end) ? lease.end : null;
+    while (y < td.y || (y === td.y && m <= td.m)) {
+      var date = iso(y, m, dd);
+      // a due date counts if it is on or after the lease start, on or before today, and on or before the lease end
+      if (date >= lease.start && date <= today && (!end || date <= end)) out.push(date);
+      m++; if (m > 12) { m = 1; y++; }
+    }
+    return out;
+  }
+
+  function paidTotal(payments, leaseId, upTo) {
+    return r2(payments.filter(function (p) { return p.leaseId === leaseId && (!upTo || p.date <= upTo); })
+      .reduce(function (s, p) { return s + num(p.amount); }, 0));
+  }
+
+  // Balance owed on a lease today: rent charged so far minus everything paid. Positive = behind, negative = credit.
+  function balance(lease, payments, today) {
+    var charges = dueDates(lease, today).length * num(lease.rent);
+    var paid = paidTotal(payments, lease.id, today);
+    return r2(charges - paid);
+  }
+
+  function lastPayment(payments, leaseId) {
+    var best = null;
+    payments.forEach(function (p) { if (p.leaseId === leaseId && (!best || p.date > best.date)) best = p; });
+    return best;
+  }
+
+  // Leases that owe money today, largest balance first.
+  function behind(state, today) {
+    return state.leases.map(function (l) { return { lease: l, owed: balance(l, state.payments, today), last: lastPayment(state.payments, l.id) }; })
+      .filter(function (x) { return x.owed > 0.004 && (!x.lease.end || x.lease.end >= x.lease.start); })
+      .sort(function (a, b) { return b.owed - a.owed; });
+  }
+
+  // Rent received vs rent expected for one calendar month (YYYY-MM).
+  function monthSummary(state, ym, today) {
+    var expected = 0;
+    state.leases.forEach(function (l) {
+      dueDates(l, today).forEach(function (d) { if (d.slice(0, 7) === ym) expected += num(l.rent); });
+    });
+    var received = state.payments.filter(function (p) { return String(p.date).slice(0, 7) === ym; }).reduce(function (s, p) { return s + num(p.amount); }, 0);
+    return { expected: r2(expected), received: r2(received) };
+  }
+
+  // Year report: income, expenses by category, net, and per-property totals.
+  function yearReport(state, year) {
+    var y = String(year);
+    var income = r2(state.payments.filter(function (p) { return String(p.date).slice(0, 4) === y; }).reduce(function (s, p) { return s + num(p.amount); }, 0));
+    var byCat = {}; CATEGORIES.forEach(function (c) { byCat[c] = 0; });
+    var expTotal = 0;
+    state.expenses.forEach(function (e) {
+      if (String(e.date).slice(0, 4) !== y) return;
+      var c = CATEGORIES.indexOf(e.category) === -1 ? 'Other' : e.category;
+      byCat[c] += num(e.amount); expTotal += num(e.amount);
+    });
+    Object.keys(byCat).forEach(function (c) { byCat[c] = r2(byCat[c]); });
+    var props = {};
+    function p(n) { n = n || 'General'; if (!props[n]) props[n] = { income: 0, expenses: 0 }; return props[n]; }
+    state.payments.forEach(function (pay) {
+      if (String(pay.date).slice(0, 4) !== y) return;
+      var l = state.leases.filter(function (x) { return x.id === pay.leaseId; })[0];
+      p(l ? l.property : 'General').income += num(pay.amount);
+    });
+    state.expenses.forEach(function (e) { if (String(e.date).slice(0, 4) === y) p(e.property).expenses += num(e.amount); });
+    Object.keys(props).forEach(function (k) { props[k].income = r2(props[k].income); props[k].expenses = r2(props[k].expenses); props[k].net = r2(props[k].income - props[k].expenses); });
+    return { year: y, income: income, expenses: r2(expTotal), net: r2(income - expTotal), byCategory: byCat, byProperty: props };
+  }
+
+  function csvEscape(v) { var t = String(v == null ? '' : v); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; }
+  function table(rows) { return rows.map(function (r) { return r.map(csvEscape).join(','); }).join('\n') + '\n'; }
+  function paymentsCSV(state) {
+    var rows = [['date', 'property', 'unit', 'tenant', 'amount', 'method', 'note']];
+    state.payments.slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; }).forEach(function (p) {
+      var l = state.leases.filter(function (x) { return x.id === p.leaseId; })[0] || {};
+      rows.push([p.date, l.property, l.unit, l.tenant, p.amount, p.method, p.note]);
+    });
+    return table(rows);
+  }
+  function expensesCSV(state) {
+    var rows = [['date', 'property', 'category', 'vendor', 'amount', 'note']];
+    state.expenses.slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; }).forEach(function (e) { rows.push([e.date, e.property, e.category, e.vendor, e.amount, e.note]); });
+    return table(rows);
+  }
+  function yearCSV(rep) {
+    var rows = [['Tax year ' + rep.year, 'Amount'], ['Rent received', rep.income]];
+    Object.keys(rep.byCategory).forEach(function (c) { rows.push([c, rep.byCategory[c]]); });
+    rows.push(['Total expenses', rep.expenses], ['Net', rep.net]);
+    return table(rows);
+  }
+
+  var api = { CATEGORIES: CATEGORIES, uid: uid, dayNum: dayNum, daysBetween: daysBetween, dueDates: dueDates, balance: balance, paidTotal: paidTotal,
+    lastPayment: lastPayment, behind: behind, monthSummary: monthSummary, yearReport: yearReport, paymentsCSV: paymentsCSV, expensesCSV: expensesCSV, yearCSV: yearCSV, r2: r2 };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.RL = api;
+})(typeof window !== 'undefined' ? window : this);
+
+
+(function(){
+'use strict';
+var KEY='frostiv-rent-ledger-lite-v1';
+var LITE=true, MAX_TENANTS=3, MAX_EXPENSES=25;
+function todayISO(){var d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
+var S={leases:[],payments:[],expenses:[]}, tab='dash', msg=null, year=new Date().getFullYear();
+try{var sv=JSON.parse(localStorage.getItem(KEY)||'null');if(sv&&sv.leases){S={leases:sv.leases,payments:sv.payments||[],expenses:sv.expenses||[]};}}catch(e){}
+function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function money(v){var n=Number(v)||0;return (n<0?'-':'')+'$'+Math.abs(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S));document.getElementById('saveNote').textContent='Saved on this device';}catch(e){document.getElementById('saveNote').textContent='Could not save (private mode?)';}}
+function say(ok,t){msg={ok:ok,t:t};}
+function banner(){var h='';if(msg){h='<div class="msg '+(msg.ok?'okm':'err')+'">'+esc(msg.t)+'</div>';msg=null;}return h;}
+function lease(id){for(var i=0;i<S.leases.length;i++)if(S.leases[i].id===id)return S.leases[i];return null;}
+function lname(l){return l?esc(l.property)+(l.unit?' '+esc(l.unit):'')+' - '+esc(l.tenant||'(tenant)'):'(removed)';}
+function leaseOpts(sel){return S.leases.map(function(l){return '<option value="'+l.id+'"'+(l.id===sel?' selected':'')+'>'+lname(l).replace(/&amp;/g,'&')+'</option>';}).join('');}
+function props(){var o={};S.leases.forEach(function(l){if(l.property)o[l.property]=1;});S.expenses.forEach(function(e){if(e.property)o[e.property]=1;});return Object.keys(o);}
+
+function vDash(){
+  var t=todayISO(), ym=t.slice(0,7), ms=RL.monthSummary(S,ym,t), b=RL.behind(S,t), h=banner();
+  h+='<div class="card"><h2>This month</h2><div class="grid g3"><div><div class="big">'+money(ms.received)+'</div><div class="note">rent received</div></div><div><div class="big">'+money(ms.expected)+'</div><div class="note">rent due so far</div></div><div><div class="big '+(ms.received>=ms.expected?'good':'bad')+'">'+money(ms.received-ms.expected)+'</div><div class="note">ahead or behind this month</div></div></div></div>';
+  h+='<div class="card"><h2>Behind on rent</h2>';
+  h+=b.length?'<table><tr><th>Tenant</th><th class="n">Owed</th><th>Last payment</th></tr>'+b.map(function(x){return '<tr><td>'+lname(x.lease)+'</td><td class="n bad">'+money(x.owed)+'</td><td>'+(x.last?esc(x.last.date)+' ('+money(x.last.amount)+')':'none yet')+'</td></tr>';}).join('')+'</table>':(S.leases.length?'<p class="note good">Everyone is paid up.</p>':'<p class="note">Add a tenant in the Tenants tab to get started.</p>');
+  return h+'</div>';
+}
+
+function vLeases(){
+  var h=banner()+'<div class="card"><h2>Add a tenant</h2><div class="grid g4"><div><label>Property</label><input id="lp" list="plist" placeholder="12 Oak St"></div><div><label>Unit</label><input id="lu" placeholder="A"></div><div><label>Tenant</label><input id="lt"></div><div><label>Monthly rent ($)</label><input id="lr" type="number" step="any" min="0"></div></div><div class="grid g4"><div><label>Rent due on day (1-28)</label><input id="ld" type="number" min="1" max="28" value="1"></div><div><label>Lease start</label><input id="ls" type="date" value="'+todayISO()+'"></div><div><label>Lease end (optional)</label><input id="le" type="date"></div><div><label>Deposit held ($)</label><input id="ldep" type="number" step="any" min="0"></div></div><div style="margin-top:10px"><button data-act="addlease">Add tenant</button></div><datalist id="plist">'+props().map(function(p){return '<option value="'+esc(p)+'">';}).join('')+'</datalist><p class="note">Rent is charged each month from the lease start. Record what the tenant pays in the Rent tab and the balance works itself out.</p></div>';
+  h+='<div class="card"><h2>Tenants</h2>';
+  if(!S.leases.length)return h+'<p class="note">None yet.</p></div>';
+  h+='<table><tr><th>Tenant</th><th class="n">Rent</th><th>Due day</th><th>Start</th><th>End</th><th class="n">Deposit</th><th class="n">Balance</th><th></th></tr>'+S.leases.map(function(l){var b=RL.balance(l,S.payments,todayISO());return '<tr><td>'+lname(l)+'</td><td class="n">'+money(l.rent)+'</td><td>'+esc(l.dueDay)+'</td><td>'+esc(l.start)+'</td><td>'+esc(l.end)+'</td><td class="n">'+money(l.deposit)+'</td><td class="n '+(b>0?'bad':'good')+'">'+money(b)+'</td><td><button class="ghost" data-dell="'+l.id+'">Remove</button></td></tr>';}).join('')+'</table><p class="note">Balance above zero means the tenant owes that much. Removing a tenant keeps their past payments in your totals.</p></div>';
+  return h;
+}
+
+function vPay(){
+  var h=banner();
+  if(!S.leases.length)return h+'<div class="card"><p class="note">Add a tenant first.</p></div>';
+  h+='<div class="card"><h2>Record rent received</h2><div class="grid g4"><div><label>Tenant</label><select id="pl">'+leaseOpts()+'</select></div><div><label>Date received</label><input id="pd" type="date" value="'+todayISO()+'"></div><div><label>Amount ($)</label><input id="pa" type="number" step="any" min="0" value="'+esc((S.leases[0]||{}).rent)+'"></div><div><label>Method</label><input id="pm" placeholder="Check, transfer, cash"></div></div><label>Note</label><input id="pn"><div style="margin-top:10px"><button data-act="addpay">Record payment</button></div></div>';
+  var list=S.payments.slice().sort(function(a,b){return a.date<b.date?1:-1;}).slice(0,100);
+  h+='<div class="card"><h2>Recent payments</h2>'+(list.length?'<table><tr><th>Date</th><th>Tenant</th><th class="n">Amount</th><th>Method</th><th>Note</th><th></th></tr>'+list.map(function(p){return '<tr><td>'+esc(p.date)+'</td><td>'+lname(lease(p.leaseId))+'</td><td class="n">'+money(p.amount)+'</td><td>'+esc(p.method)+'</td><td>'+esc(p.note)+'</td><td><button class="ghost" data-delp="'+p.id+'">Delete</button></td></tr>';}).join('')+'</table>':'<p class="note">None yet.</p>')+'</div>';
+  return h;
+}
+
+function vExp(){
+  var h=banner()+'<div class="card"><h2>Record an expense</h2><div class="grid g4"><div><label>Date</label><input id="ed" type="date" value="'+todayISO()+'"></div><div><label>Property</label><input id="ep" list="plist" placeholder="12 Oak St"></div><div><label>Category</label><select id="ec">'+RL.CATEGORIES.map(function(c){return '<option>'+c+'</option>';}).join('')+'</select></div><div><label>Amount ($)</label><input id="ea" type="number" step="any" min="0"></div></div><div class="grid g2"><div><label>Vendor</label><input id="ev"></div><div><label>Note</label><input id="en"></div></div><datalist id="plist">'+props().map(function(p){return '<option value="'+esc(p)+'">';}).join('')+'</datalist><div style="margin-top:10px"><button data-act="addexp">Record expense</button></div></div>';
+  var list=S.expenses.slice().sort(function(a,b){return a.date<b.date?1:-1;}).slice(0,100);
+  h+='<div class="card"><h2>Recent expenses</h2>'+(list.length?'<table><tr><th>Date</th><th>Property</th><th>Category</th><th>Vendor</th><th class="n">Amount</th><th></th></tr>'+list.map(function(e){return '<tr><td>'+esc(e.date)+'</td><td>'+esc(e.property)+'</td><td>'+esc(e.category)+'</td><td>'+esc(e.vendor)+'</td><td class="n">'+money(e.amount)+'</td><td><button class="ghost" data-dele="'+e.id+'">Delete</button></td></tr>';}).join('')+'</table>':'<p class="note">None yet.</p>')+'</div>';
+  return h;
+}
+
+function vReport(){
+  var r=RL.yearReport(S,year), h=banner();
+  h+='<div class="card"><div class="row noprint"><label style="margin:0">Year</label><input id="yr" type="number" min="2000" max="2100" value="'+year+'" style="width:100px">'+(LITE?'<span class="note">Print and CSV export are in the full version.</span>':'<button class="ghost" data-act="print">Print</button><button class="ghost" data-act="yearcsv">Export CSV</button>')+'</div></div>';
+  h+='<div class="card"><h2>'+r.year+' summary</h2><div class="grid g3"><div><div class="big">'+money(r.income)+'</div><div class="note">rent received</div></div><div><div class="big">'+money(r.expenses)+'</div><div class="note">expenses</div></div><div><div class="big '+(r.net>=0?'good':'bad')+'">'+money(r.net)+'</div><div class="note">net</div></div></div></div>';
+  h+='<div class="card"><h2>Expenses by category</h2><table>'+RL.CATEGORIES.map(function(c){return '<tr><td>'+c+'</td><td class="n">'+money(r.byCategory[c])+'</td></tr>';}).join('')+'<tr><th>Total</th><th class="n">'+money(r.expenses)+'</th></tr></table></div>';
+  var keys=Object.keys(r.byProperty);
+  h+='<div class="card"><h2>By property</h2>'+(keys.length?'<table><tr><th>Property</th><th class="n">Income</th><th class="n">Expenses</th><th class="n">Net</th></tr>'+keys.map(function(k){var p=r.byProperty[k];return '<tr><td>'+esc(k)+'</td><td class="n">'+money(p.income)+'</td><td class="n">'+money(p.expenses)+'</td><td class="n">'+money(p.net)+'</td></tr>';}).join('')+'</table>':'<p class="note">No activity this year.</p>')+'<p class="note">A summary of what you recorded, to hand to your accountant. It is not tax advice.</p></div>';
+  return h;
+}
+
+function vData(){if(LITE)return banner()+'<div class="card"><h2>Full version</h2><p>The free version saves everything in this browser on this device. The full version adds:</p><ul><li>Unlimited tenants and expenses</li><li>Backup and restore</li><li>CSV export of payments, expenses and the year report</li><li>Print-ready year report for your accountant</li></ul><p><a href="https://buy.polar.sh/polar_cl_9dEaIz7aOlO4BHjdDPogE91lv14yekBpH1lIP1clH9s">Get the full version (one-time purchase)</a></p><p class="note">Clearing browser data erases your free-version data, and there is no backup in it.</p></div>';return banner()+'<div class="card"><h2>Backup, restore and export</h2><p class="note">Everything lives in this browser on this device. Download a backup now and then, especially before clearing browser data.</p><div class="row"><button data-act="bk">Download backup</button><button class="ghost" data-act="rs">Restore from backup</button><button class="ghost" data-act="paycsv">Export payments (CSV)</button><button class="ghost" data-act="expcsv">Export expenses (CSV)</button></div><input type="file" id="rfile" accept=".json,application/json" style="display:none"></div>';}
+
+var TABS=[['dash','Dashboard'],['leases','Tenants'],['pay','Rent'],['exp','Expenses'],['report','Year report'],['data',LITE?'Full version':'Backup']];
+function render(){document.getElementById('nav').innerHTML=TABS.map(function(t){return '<button data-tab="'+t[0]+'" class="'+(tab===t[0]?'on':'')+'">'+t[1]+'</button>';}).join('');document.getElementById('view').innerHTML=({dash:vDash,leases:vLeases,pay:vPay,exp:vExp,report:vReport,data:vData})[tab]();}
+function dl(n,t,type){var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:type}));a.download=n;document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove();},500);}
+function val(id){return document.getElementById(id).value;}
+function isDate(s){return /^\d{4}-\d{2}-\d{2}$/.test(s);}
+
+document.addEventListener('input',function(e){var t=e.target;if(t.id==='yr'){var y=Math.floor(Number(t.value));if(y>=2000&&y<=2100){year=y;var pos=t.selectionStart;render();var n=document.getElementById('yr');n.focus();n.setSelectionRange(pos,pos);}}});
+document.addEventListener('change',function(e){var t=e.target;
+  if(t.id==='pl'){var l=lease(t.value);if(l)document.getElementById('pa').value=l.rent;}
+  if(!LITE&&t.id==='rfile'&&t.files[0]){var fr=new FileReader();fr.onload=function(){try{var x=JSON.parse(String(fr.result));if(!x.leases)throw new Error('x');S={leases:x.leases,payments:x.payments||[],expenses:x.expenses||[]};say(true,'Backup restored.');save();}catch(err){say(false,'That file is not a Rent Ledger backup.');}render();};fr.readAsText(t.files[0]);t.value='';}
+});
+document.addEventListener('click',function(e){
+  var t=e.target.closest('button');if(!t)return;var d=t.dataset;
+  if(d.tab){tab=d.tab;msg=null;render();return;}
+  if(d.dell){if(t.dataset.sure!=='1'){t.dataset.sure='1';t.textContent='Click again';return;}S.leases=S.leases.filter(function(l){return l.id!==d.dell;});save();render();return;}
+  if(d.delp){S.payments=S.payments.filter(function(p){return p.id!==d.delp;});save();render();return;}
+  if(d.dele){S.expenses=S.expenses.filter(function(x){return x.id!==d.dele;});save();render();return;}
+  switch(d.act){
+    case 'addlease':{if(LITE&&S.leases.length>=MAX_TENANTS){say(false,'The free version holds up to '+MAX_TENANTS+' tenants. Get the full version for unlimited.');render();break;}var rent=Number(val('lr')),start=val('ls');if(!val('lp').trim()||!val('lt').trim()){say(false,'Enter a property and a tenant name.');}else if(!(rent>0)){say(false,'Enter the monthly rent.');}else if(!isDate(start)){say(false,'Enter the lease start date.');}else{S.leases.push({id:RL.uid(),property:val('lp').trim(),unit:val('lu').trim(),tenant:val('lt').trim(),rent:rent,dueDay:Math.min(28,Math.max(1,Math.floor(Number(val('ld'))||1))),start:start,end:isDate(val('le'))?val('le'):'',deposit:Number(val('ldep'))||0});say(true,'Tenant added.');save();}render();break;}
+    case 'addpay':{var amt=Number(val('pa')),dt=val('pd');if(!(amt>0)){say(false,'Enter the amount received.');}else if(!isDate(dt)){say(false,'Enter the date received.');}else{S.payments.push({id:RL.uid(),leaseId:val('pl'),date:dt,amount:amt,method:val('pm').trim(),note:val('pn').trim()});say(true,'Payment recorded.');save();}render();break;}
+    case 'addexp':{if(LITE&&S.expenses.length>=MAX_EXPENSES){say(false,'The free version holds up to '+MAX_EXPENSES+' expenses. Delete one, or get the full version for unlimited.');render();break;}var ea=Number(val('ea')),ed=val('ed');if(!(ea>0)){say(false,'Enter the amount.');}else if(!isDate(ed)){say(false,'Enter the date.');}else{S.expenses.push({id:RL.uid(),date:ed,property:val('ep').trim(),category:val('ec'),vendor:val('ev').trim(),amount:ea,note:val('en').trim()});say(true,'Expense recorded.');save();}render();break;}
+    case 'bk':if(LITE)break;dl('rent-ledger-backup.json',JSON.stringify(S),'application/json');break;
+    case 'rs':if(LITE)break;document.getElementById('rfile').click();break;
+    case 'paycsv':if(LITE)break;dl('rent-payments.csv',RL.paymentsCSV(S),'text/csv');break;
+    case 'expcsv':if(LITE)break;dl('expenses.csv',RL.expensesCSV(S),'text/csv');break;
+    case 'yearcsv':if(LITE)break;dl('rent-ledger-'+year+'.csv',RL.yearCSV(RL.yearReport(S,year)),'text/csv');break;
+    case 'print':if(LITE)break;window.print();break;
+  }
+});
+render();
+})();
+</script>
+</body>
+</html>

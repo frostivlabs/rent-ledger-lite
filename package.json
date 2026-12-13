@@ -1,0 +1,12 @@
+{
+  "name": "rent-ledger-lite",
+  "version": "1.0.0",
+  "description": "Free offline rent and expense tracker for small landlords.",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "build": "node build.mjs lite index.html",
+    "test": "node --test test/*.test.cjs"
+  },
+  "engines": { "node": ">=20" }
+}
